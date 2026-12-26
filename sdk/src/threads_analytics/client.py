@@ -60,8 +60,10 @@ from .models import (
     PostInsightsBatch,
     PostPage,
     PostThread,
+    RefreshedToken,
+    TokenInfo,
 )
-from .transport import API_VERSION, Clock, Transport, utc_now
+from .transport import API_VERSION, REFRESH_URL, Clock, Transport, utc_now
 
 ACCOUNT_FIELDS = "id,username,name,threads_biography,is_verified"
 POST_FIELDS = (
@@ -80,7 +82,10 @@ _STOPS_EVERYTHING = (AuthenticationError, TokenError, RateLimitError, RequestBud
 
 
 class ThreadsClient:
-    """Reads your own Threads account. It cannot publish, change or delete anything."""
+    """Reads your own Threads account. It cannot publish, change or delete anything.
+
+    The one thing it can ask Threads to renew is its own token, with refresh_token().
+    """
 
     def __init__(
         self,
@@ -168,6 +173,29 @@ class ThreadsClient:
         if self._owner is None or self._owner[0] != self._tokens.get_token():
             return self.me().id
         return self._owner[1]
+
+    def token_info(self) -> TokenInfo:
+        """The permissions and the end date of the token."""
+        return TokenInfo.from_api(self._transport.get("debug_token", {}).get("data"))
+
+    def refresh_token(self) -> RefreshedToken:
+        """Ask Threads for a token that is valid for another 60 days.
+
+        The token must be a 60-day token that is at least 24 hours old and has not expired. The
+        SDK doesn't store the result, and this client keeps using the token it has. Save the new
+        one where your token comes from.
+        """
+        body = self._transport.get(REFRESH_URL, {"grant_type": "th_refresh_token"})
+        # Hidden at once, so that no error report can show it.
+        token = body["access_token"] = SecretStr(str(body.get("access_token") or ""))
+        seconds = body.get("expires_in")
+        if type(seconds) is not int or seconds <= 0:
+            raise ResponseFormatError("Threads sent a refreshed token without a valid end date.")
+        try:
+            token = StaticToken(token).get_token()
+        except TokenError:
+            raise ResponseFormatError("Threads did not send a refreshed token.") from None
+        return RefreshedToken(token=token, expires_at=self._clock() + timedelta(seconds=seconds))
 
     def get_post(self, post_id: str) -> Post:
         """One post by its ID."""

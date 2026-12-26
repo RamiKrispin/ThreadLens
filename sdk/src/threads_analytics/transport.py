@@ -34,6 +34,8 @@ from .errors import (
 
 API_HOST = "graph.threads.com"
 API_VERSION = "v1.0"
+REFRESH_URL = f"https://{API_HOST}/refresh_access_token"
+"""The only address without a version."""
 
 # https://developers.facebook.com/docs/graph-api/guides/error-handling
 _TOKEN_CODES = {102, 190}
@@ -60,12 +62,13 @@ class _TokenTransport(httpx.BaseTransport):
     def handle_request(self, request: httpx.Request) -> httpx.Response:
         if request.url.scheme != "https" or request.url.host != API_HOST:
             raise httpx.UnsupportedProtocol("The token is only sent to Threads over https.")
+        token = {"access_token": self._tokens.get_token().get_secret_value()}
+        if request.url.path.endswith("/debug_token"):
+            token["input_token"] = token["access_token"]  # the token asks about itself
         return self._inner.handle_request(
             httpx.Request(
                 request.method,
-                request.url.copy_merge_params(
-                    {"access_token": self._tokens.get_token().get_secret_value()}
-                ),
+                request.url.copy_merge_params(token),
                 headers=request.headers,
                 extensions=request.extensions,
             )
