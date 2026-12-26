@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from enum import StrEnum
 from typing import Annotated, Any, Self
+from zoneinfo import ZoneInfo
 
 from pydantic import (
     AwareDatetime,
@@ -23,6 +24,19 @@ from .errors import ResponseFormatError
 
 REPOST = "REPOST_FACADE"
 POST_METRICS = ("views", "likes", "replies", "reposts", "quotes", "shares")
+ACCOUNT_METRICS = ("views", "likes", "replies", "reposts", "quotes", "clicks")
+BREAKDOWNS = ("country", "city", "age", "gender")
+
+PACIFIC = ZoneInfo("America/Los_Angeles")
+"""Meta's days start at midnight Pacific time."""
+
+LIKES_WARNING = (
+    "Threads returns far too few likes for single posts: about 5% of what the app showed in one "
+    "check. KPIs leave likes out unless you add them."
+)
+
+Row = dict[str, Any]
+"""One flat line of a table: text, numbers, times or None."""
 
 
 def _to_utc(value: object) -> datetime:
@@ -38,6 +52,14 @@ UtcDatetime = Annotated[AwareDatetime, BeforeValidator(_to_utc)]
 
 ThreadsId = Annotated[StrictStr, Field(pattern=r"^[0-9]+$")]
 """IDs are text, because they are too long for some number types."""
+
+
+def _linked_id(value: object) -> object:
+    return value.get("id") if isinstance(value, Mapping) else value
+
+
+LinkedId = Annotated[ThreadsId | None, BeforeValidator(_linked_id)]
+"""The ID of another post, which Threads wraps in an object."""
 
 
 class _Model(BaseModel):
@@ -65,6 +87,10 @@ class Account(_Model):
     biography: StrictStr | None = Field(default=None, alias="threads_biography")
     is_verified: StrictBool | None = None
 
+    def to_rows(self) -> list[Row]:
+        row = self.model_dump()
+        return [{"account_id": row.pop("id"), **row}]
+
 
 class Post(_Model):
     """One of your posts. `None` means Threads did not return the field."""
@@ -81,11 +107,36 @@ class Post(_Model):
     is_quote_post: StrictBool | None = None
     has_replies: StrictBool | None = None
     link_attachment_url: StrictStr | None = None
+    root_id: LinkedId = Field(default=None, alias="root_post")
+    """For your replies: the post that started the conversation."""
+    replied_to_id: LinkedId = Field(default=None, alias="replied_to")
+    """For your replies: the post it answers."""
 
     @property
     def is_repost(self) -> bool:
         """A repost of someone else's post. It has no stats of its own."""
         return self.media_type == REPOST
+
+    def to_rows(self) -> list[Row]:
+        row = self.model_dump()
+        return [{"post_id": row.pop("id"), **row}]
+
+
+class PostThread(_Model):
+    """A post and your own replies that continue it, in reading order."""
+
+    parts: Annotated[tuple[Post, ...], Field(min_length=1)]
+
+    @property
+    def root(self) -> Post:
+        return self.parts[0]
+
+    def to_rows(self) -> list[Row]:
+        return [
+            {"thread_id": self.root.id, "part": number, **row}
+            for number, post in enumerate(self.parts, 1)
+            for row in post.to_rows()
+        ]
 
 
 class InvalidRecord(_Model):
@@ -138,13 +189,38 @@ class MetricValue(_Model):
         return cls(status=MetricStatus.INVALID)
 
 
-class PostInsights(_Model):
-    """The stats of one post at the time they were read."""
+class _Reading(_Model):
+    """Something read from Threads at one moment."""
 
     account_id: ThreadsId
-    post_id: ThreadsId
     observed_at: UtcDatetime
+
+
+class _MetricReading(_Reading):
     metrics: Mapping[str, MetricValue]
+    reasons: Mapping[str, str] = Field(default_factory=dict)
+    """Why Threads refused a metric, by metric name."""
+
+    def count(self, metric: str) -> int | None:
+        """The number, or None when there is none. The reason is in `metrics[metric].status`."""
+        found = self.metrics.get(metric)
+        return found.value if found else None
+
+    def _metric_columns(self) -> Row:
+        columns: Row = {}
+        for name, metric in self.metrics.items():
+            columns[name] = metric.value
+            columns[f"{name}_status"] = metric.status.value
+        return columns
+
+
+class PostInsights(_MetricReading):
+    """The stats of one post at the time they were read: totals so far, not a history.
+
+    Don't rely on `likes`. See `warnings`.
+    """
+
+    post_id: ThreadsId
 
     @model_validator(mode="after")
     def _every_metric_present(self) -> Self:
@@ -152,3 +228,186 @@ class PostInsights(_Model):
         if absent:
             raise ValueError(f"metrics without an entry: {', '.join(absent)}")
         return self
+
+    @property
+    def warnings(self) -> tuple[str, ...]:
+        """Known problems with these numbers."""
+        return (LIKES_WARNING,) if self.count("likes") is not None else ()
+
+    def to_rows(self) -> list[Row]:
+        return [
+            {
+                "account_id": self.account_id,
+                "post_id": self.post_id,
+                "observed_at": self.observed_at,
+                **self._metric_columns(),
+                "likes_reliable": False,
+            }
+        ]
+
+
+class PostFailure(_Model):
+    """A post whose stats could not be read."""
+
+    post_id: ThreadsId
+    error: str
+    """The name of the error, such as `NotFoundError`."""
+    message: str
+    attempted: bool = True
+    """False when reading stopped before this post, because every request would have failed."""
+
+    def to_rows(self) -> list[Row]:
+        return [self.model_dump()]
+
+
+class PostInsightsBatch(_Model):
+    """The stats of many posts. Every post is in exactly one of the two lists."""
+
+    insights: tuple[PostInsights, ...]
+    failures: tuple[PostFailure, ...] = ()
+
+    def to_rows(self) -> list[Row]:
+        """The stats that were read. Failures have their own rows: `to_rows(batch.failures)`."""
+        return [row for reading in self.insights for row in reading.to_rows()]
+
+
+class DailyCount(_Model):
+    """One of Meta's days."""
+
+    end_time: UtcDatetime
+    """Exactly as Meta gives it: midnight Pacific time."""
+    views: MetricValue
+
+    @property
+    def pacific_date(self) -> date:
+        """The date of `end_time` in Pacific time."""
+        return self.end_time.astimezone(PACIFIC).date()
+
+
+class LinkClicks(_Model):
+    """Clicks on one link you shared, in all posts together."""
+
+    url: str
+    clicks: MetricValue
+
+
+class AccountInsights(_MetricReading):
+    """The stats of the whole account over a period.
+
+    `views` is the sum of `views_by_day`. Meta calls it profile views, but it seems to include
+    views of your posts. `replies` counts only replies directly to your posts.
+    """
+
+    since: UtcDatetime
+    until: UtcDatetime
+    views_by_day: tuple[DailyCount, ...] = ()
+    """Oldest first. The day that was already under way at `since` is left out, so that two
+    periods in a row never count a day twice. The last day may still be under way."""
+    clicks_by_link: tuple[LinkClicks, ...] = ()
+    """Most clicked first."""
+
+    def _period_columns(self) -> Row:
+        return {
+            "account_id": self.account_id,
+            "observed_at": self.observed_at,
+            "since": self.since,
+            "until": self.until,
+        }
+
+    def to_rows(self) -> list[Row]:
+        """One row with the totals."""
+        return [{**self._period_columns(), **self._metric_columns()}]
+
+    def daily_rows(self) -> list[Row]:
+        """One row per day."""
+        return [
+            {
+                "account_id": self.account_id,
+                "observed_at": self.observed_at,
+                "end_time": day.end_time,
+                "pacific_date": day.pacific_date,
+                "views": day.views.value,
+                "views_status": day.views.status.value,
+            }
+            for day in self.views_by_day
+        ]
+
+    def link_rows(self) -> list[Row]:
+        """One row per link."""
+        return [
+            {
+                **self._period_columns(),
+                "url": link.url,
+                "clicks": link.clicks.value,
+                "clicks_status": link.clicks.status.value,
+            }
+            for link in self.clicks_by_link
+        ]
+
+
+class FollowerCount(_Reading):
+    """Your followers at the time of reading. Threads has no earlier counts."""
+
+    followers: MetricValue
+
+    def to_rows(self) -> list[Row]:
+        return [
+            {
+                "account_id": self.account_id,
+                "observed_at": self.observed_at,
+                "followers": self.followers.value,
+                "followers_status": self.followers.status.value,
+            }
+        ]
+
+
+class FollowerGroup(_Model):
+    """Followers in one country, city, age range or gender."""
+
+    code: str
+    """As Meta names it, such as `US` or `25-34`."""
+    name: str
+    followers: Annotated[int, Field(strict=True, ge=0)]
+    share: float | None
+    """Fraction of all followers, not only of those Meta placed in a group."""
+
+
+class Demographics(_Reading):
+    """Your followers by country, city, age or gender. Meta can't combine these."""
+
+    breakdown: str
+    status: MetricStatus
+    groups: tuple[FollowerGroup, ...]
+    """Largest first, and ages from young to old."""
+    followers: MetricValue
+    """All followers."""
+
+    @property
+    def covered(self) -> int | None:
+        """Followers that Meta placed in a group. It lists only the largest cities, for example."""
+        return sum(group.followers for group in self.groups) if self.groups else None
+
+    @property
+    def covered_share(self) -> float | None:
+        """Can be slightly above 1, because Meta counts the groups and the total separately."""
+        total = self.followers.value
+        return self.covered / total if self.covered is not None and total else None
+
+    @property
+    def largest(self) -> FollowerGroup | None:
+        return max(self.groups, key=lambda group: group.followers, default=None)
+
+    def to_rows(self) -> list[Row]:
+        """One row per group."""
+        return [
+            {
+                "account_id": self.account_id,
+                "observed_at": self.observed_at,
+                "breakdown": self.breakdown,
+                "group_code": group.code,
+                "group_name": group.name,
+                "followers": group.followers,
+                "share": group.share,
+            }
+            for group in self.groups
+        ]

@@ -2,21 +2,73 @@
 
 A read-only Python SDK for your own Threads account. It is under development and not published yet.
 
-This version reads your profile and your posts:
+This version reads your profile, your posts, their stats and your account's stats, and calculates KPIs:
 
 ```python
 from datetime import datetime, timedelta, timezone
 
-from threads_analytics import ThreadsClient
+from threads_analytics import ThreadsClient, compare_periods, post_kpis
 
-until = datetime.now(timezone.utc)
-since = until - timedelta(days=7)
+now = datetime.now(timezone.utc)
+month = timedelta(days=30)
 
 with ThreadsClient.from_env() as client:  # reads THREADS_API_KEY
-    print(client.me().username)
-    for post in client.iter_posts(since=since, until=until):
-        print(post.published_at, post.media_type, post.permalink)
+    posts = [p for p in client.iter_posts(since=now - month, until=now) if not p.is_repost]
+    batch = client.post_insights_many(posts)
+    this_month = client.account_insights(since=now - month, until=now)
+    last_month = client.account_insights(since=now - 2 * month, until=now - month)
+
+for stats in batch.insights:
+    kpis = post_kpis(stats)
+    print(kpis.post_id, kpis.views, kpis.engagements, kpis.engagement_rate)
+for failure in batch.failures:
+    print(failure.post_id, failure.message)
+print(compare_periods(this_month, last_month).change("views"))
 ```
+
+## What it reads
+
+| Method | Returns |
+|---|---|
+| `me()` | Your profile |
+| `iter_posts()`, `get_post()` | Your posts |
+| `iter_replies()` | Your own replies |
+| `get_thread()` | A post and the replies of yours that continue it |
+| `post_insights()`, `post_insights_many()` | Stats of one post or many |
+| `account_insights()` | Views by day, engagement totals and clicks per link for a period |
+| `follower_count()` | Followers now |
+| `follower_demographics()` | Followers by country, city, age or gender |
+
+Stats need the `threads_manage_insights` permission, and replies and threads may need `threads_read_replies`.
+
+## What it calculates
+
+These functions send no requests. Rates are fractions, so 0.05 means 5%.
+
+| Function | Result |
+|---|---|
+| `post_kpis` | Engagements, and engagement, conversation and amplification rates |
+| `compare_with_typical` | A post against the median of your other posts |
+| `thread_kpis` | A multi-part thread: totals, and how many readers each part kept |
+| `account_rates` | Results per 1,000 views |
+| `compare_periods` | A period against the one before |
+| `daily_views` | Views per day with a 7-day average |
+| `growth`, `growth_series`, `follower_growth`, `demographics_change` | Changes between readings you saved |
+| `post_milestones` | A post at 1, 6, 12, 24 and 48 hours and 7 days, from readings you saved |
+| `posts_per_week` | How often you post |
+
+## Know these numbers
+
+- **Likes of single posts are far too low.** In one check, Threads returned about 5% of the likes the app showed. The SDK returns the number with a warning and leaves likes out of engagements. Add them with `post_kpis(stats, app_likes=120)`.
+- **Account views** are called profile views by Meta, but seem to include views of your posts.
+- **Missing is never zero.** Every stat has a `status`, and its value is `None` unless the status is `ok`.
+- **No history.** Threads gives current totals for posts and followers. The SDK stores nothing, so save the readings yourself to see growth.
+- **Days** start at midnight Pacific time. The day already under way when a period starts is left out, so no day is counted twice.
+- **Account stats** go back about two years. Threads refuses older periods, and the SDK never shortens yours.
+
+## Tables
+
+Every result has `to_rows()`, a list of flat dictionaries. With `pip install "threads-analytics[pandas]"`, `to_dataframe(result)` gives a typed table. Both `to_rows` and `to_dataframe` also accept a list of results.
 
 ## Development
 
@@ -24,5 +76,5 @@ Run these from the `sdk` folder. The tests use a simulated API, so they need no 
 
 ```bash
 uv sync
-bash scripts/test_step_1.sh
+bash scripts/test_step_2.sh
 ```

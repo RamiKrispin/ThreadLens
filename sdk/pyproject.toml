@@ -7,11 +7,17 @@ requires-python = ">=3.11"
 dependencies = [
     "httpx>=0.28,<1",
     "pydantic>=2.10,<3",
+    "tzdata>=2024.1; sys_platform == 'win32'",
 ]
+
+[project.optional-dependencies]
+pandas = ["pandas>=2.2"]
 
 [dependency-groups]
 dev = [
     "mypy>=1.14",
+    "pandas>=2.2",
+    "pandas-stubs>=2.2",
     "pytest>=8.3",
     "ruff>=0.9",
 ]
@@ -30,7 +36,10 @@ include = ["src", "README.md"]
 testpaths = ["tests"]
 pythonpath = ["tests"]
 addopts = "--strict-markers"
-filterwarnings = ["error"]
+filterwarnings = [
+    "error",
+    "ignore::threads_analytics.UnreliableMetricWarning",
+]
 
 [tool.ruff]
 line-length = 100
