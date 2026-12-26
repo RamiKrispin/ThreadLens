@@ -77,3 +77,7 @@ class ServerError(ThreadsApiError):
 
 class InvalidRecordWarning(UserWarning):
     """Threads returned a post that could not be read, so it was skipped."""
+
+
+class UnreliableMetricWarning(UserWarning):
+    """Threads returned a number that is known to be wrong. Shown once per client."""
