@@ -134,7 +134,7 @@ for stats in batch.insights:
     print(kpis.post_id, kpis.views, "views,", rate, "engagement")
 ```
 
-A warning about likes is expected. The [README](https://github.com/RamiKrispin/ThreadLens/blob/main/sdk/README.md#know-these-numbers) explains it and the other numbers.
+A warning about likes is expected. The [reference](reference.md#know-these-numbers) explains it and the other numbers.
 
 In a new terminal, activate the environment and load the token again:
 

@@ -1,4 +1,4 @@
-"""Runs the Python examples of the README and the setup guide against the simulated API."""
+"""Runs the Python examples of the README and the guides against the simulated API."""
 
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ from fake_api import NEW_TOKEN, TOKEN, FakeThreads, make_post
 
 SDK = Path(__file__).parents[1]
 README, SETUP = SDK / "README.md", SDK / "docs" / "setup.md"
+REFERENCE = SDK / "docs" / "reference.md"
 APP_SECRET = "made-up-app-secret"
 
 
