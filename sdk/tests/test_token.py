@@ -69,6 +69,13 @@ def test_missing_token_names_the_variable() -> None:
         ThreadsClient.from_env()
 
 
+def test_token_given_as_the_variable_name_is_not_repeated() -> None:
+    token = "THAA" + "x1Y2" * 40
+    with pytest.raises(TokenError, match="THREADS_API_KEY") as caught:
+        ThreadsClient.from_env(token)
+    assert token not in str(caught.value)
+
+
 @pytest.mark.parametrize("bad", ["", "  ", "two words", "line\nbreak", "caf\u00e9"])
 def test_malformed_token_is_refused_without_showing_it(bad: str) -> None:
     with pytest.raises(TokenError) as caught:

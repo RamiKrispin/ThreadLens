@@ -8,7 +8,7 @@ from collections.abc import Callable, Sequence
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from itertools import islice
-from typing import Any
+from typing import Any, NoReturn
 
 from .auth import DEFAULT_TOKEN_VARIABLE, EnvToken, TokenProvider
 from .client import ThreadsClient
@@ -23,6 +23,7 @@ from .models import TokenInfo, _Model
 from .transport import Clock, utc_now
 
 WARN_BEFORE = timedelta(days=7)
+SETUP_GUIDE = "https://github.com/RamiKrispin/ThreadLens/blob/main/sdk/docs/setup.md"
 _NEW_TOKEN = "Create a new token in your Meta app."  # noqa: S105 - advice, not a token
 
 
@@ -112,9 +113,9 @@ def _token_checks(info: TokenInfo, now: datetime) -> list[Check]:
     if end is None:
         checks.append(_warning("End date", "Threads gave no end date for the token."))
     elif info.is_short_lived:
-        advice = "Exchange it for a 60-day token in your Meta app."
+        advice = "Exchange it for a 60-day token. The setup guide shows how."
         checks.append(
-            _warning("End date", f"This is a one-hour token, until {_time(end)}.", advice)
+            _warning("End date", f"This is a short-lived token, until {_time(end)}.", advice)
         )
     else:
         text = f"The token works until {_time(end)}, {max(0, (end - now).days)} days from now."
@@ -176,9 +177,16 @@ def _time(when: datetime) -> str:
     return f"{when.astimezone(UTC):%Y-%m-%d %H:%M} UTC"
 
 
+class _Parser(argparse.ArgumentParser):
+    """Doesn't repeat a token that was typed in the wrong place."""
+
+    def error(self, message: str) -> NoReturn:
+        super().error(re.sub(r"[^\s'\"]{40,}", "[hidden]", message))
+
+
 def main(arguments: Sequence[str] | None = None, **options: Any) -> int:
     """The command line. Returns 1 when there is a problem."""
-    parser = argparse.ArgumentParser(prog="threads-analytics")
+    parser = _Parser(prog="threads-analytics")
     commands = parser.add_subparsers(dest="command", required=True)
     doctor = commands.add_parser("doctor", help="find setup problems; only reads from Threads")
     doctor.add_argument(
@@ -188,11 +196,17 @@ def main(arguments: Sequence[str] | None = None, **options: Any) -> int:
     )
     chosen = parser.parse_args(arguments)
 
-    checks = run_checks(EnvToken(chosen.variable), **options)
+    try:
+        tokens = EnvToken(chosen.variable)
+    except TokenError as err:
+        parser.error(str(err))
+    checks = run_checks(tokens, **options)
     for check in checks:
         print(f"{check.status.value.upper():<8} {check.name}: {check.message}")
         if check.advice:
             print(f"{'':<8} -> {check.advice}")
     problems = sum(check.status is CheckStatus.PROBLEM for check in checks)
+    if any(check.advice for check in checks):
+        print(f"\nSetup guide: {SETUP_GUIDE}")
     print("\nReady to use." if not problems else f"\nProblems found: {problems}")
     return 1 if problems else 0
