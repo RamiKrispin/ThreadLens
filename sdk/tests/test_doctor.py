@@ -136,7 +136,7 @@ def test_wrong_kind_of_key(api: FakeThreads, token: str, words: str) -> None:
             {"issued_at": seconds(NOW), "expires_at": seconds(NOW + DAY / 24)},
             "End date",
             "warning",
-            "one-hour",
+            "short-lived",
         ),
         ({"data_access_expires_at": seconds(NOW + DAY)}, "Permissions", "warning", "end on"),
         ({"is_valid": False}, "Token details", "problem", "not valid"),
@@ -208,6 +208,18 @@ def test_command(
     shown = capsys.readouterr().out
     assert "Ready to use." in shown
     assert_clean(shown)
+
+
+@pytest.mark.parametrize("place", [["doctor", "--variable"], ["doctor"], []])
+def test_token_in_the_wrong_place_is_not_repeated(
+    capsys: pytest.CaptureFixture[str], place: list[str]
+) -> None:
+    token = "THAA" + "x1Y2" * 40
+    with pytest.raises(SystemExit):
+        main([*place, token])
+    shown = capsys.readouterr()
+    assert shown.err
+    assert token not in shown.out + shown.err
 
 
 def test_errors_are_sdk_errors(api: FakeThreads) -> None:

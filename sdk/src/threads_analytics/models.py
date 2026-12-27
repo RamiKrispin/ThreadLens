@@ -124,7 +124,7 @@ class TokenInfo(_Model):
 
     @property
     def is_short_lived(self) -> bool:
-        """A one-hour token. It can't be refreshed, only exchanged for a 60-day token."""
+        """A token of an hour or two. It can't be refreshed, only exchanged for a 60-day token."""
         if self.issued_at is None or self.expires_at is None:
             return False
         return self.expires_at - self.issued_at <= timedelta(days=1)

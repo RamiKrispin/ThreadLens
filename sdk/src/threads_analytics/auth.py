@@ -13,6 +13,9 @@ from .errors import TokenError
 
 DEFAULT_TOKEN_VARIABLE = "THREADS_API_KEY"  # noqa: S105 - a variable name, not a token
 
+_LONGEST_NAME = 64
+"""Tokens are longer than this, and names of variables are not."""
+
 _REDACTED = "[token]"
 _TOKEN_PARAMETER = re.compile(r"((?:access|input)_token(?:=|%3D))[^&\s\"'<>\\]+", re.IGNORECASE)
 
@@ -38,6 +41,11 @@ class EnvToken:
     """A token read from an environment variable at the time of each request."""
 
     def __init__(self, variable: str = DEFAULT_TOKEN_VARIABLE) -> None:
+        if len(variable) > _LONGEST_NAME:  # don't keep or repeat it
+            raise TokenError(
+                "The name of the environment variable is too long. If it is the token itself, "
+                f"put the token in {DEFAULT_TOKEN_VARIABLE} instead."
+            )
         self.variable = variable
 
     def get_token(self) -> SecretStr:

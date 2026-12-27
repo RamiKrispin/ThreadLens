@@ -1,8 +1,32 @@
 # threads-analytics
 
-A read-only Python SDK for your own Threads account. It is under development and not published yet.
+A Python SDK that reads the stats of your own Threads account and calculates KPIs. It never publishes, changes or deletes anything.
 
-This version reads your profile, your posts, their stats and your account's stats, and calculates KPIs:
+- **Private:** your token and stats stay on your computer. The SDK talks only to Threads and sends no usage data.
+- **No history:** Threads gives current totals, and the SDK stores nothing.
+- **Unofficial:** it uses Meta's official Threads API, but is not made or supported by Meta.
+
+## Install
+
+You need Python 3.11 or newer. The package is not on PyPI yet, so install it from GitHub:
+
+```bash
+pip install "threads-analytics @ git+https://github.com/RamiKrispin/ThreadLens#subdirectory=sdk"
+```
+
+It is tested on macOS and Linux, not on Windows.
+
+## Get a token
+
+You need a 60-day Threads user token for your own account. The [setup guide](https://github.com/RamiKrispin/ThreadLens/blob/main/sdk/docs/setup.md) shows how to get one, step by step. Put it in the environment variable `THREADS_API_KEY`, then check your setup:
+
+```bash
+threads-analytics doctor
+```
+
+It checks the token, its end date and permissions, and says how to solve each problem. It never shows the token. If yours is in another variable, add `--variable NAME`.
+
+## First stats
 
 ```python
 from datetime import datetime, timedelta, timezone
@@ -26,23 +50,19 @@ for failure in batch.failures:
 print(compare_periods(this_month, last_month).change("views"))
 ```
 
-## Check your setup
+To read several accounts, use one client per account, each with its own token: `ThreadsClient.from_env("SECOND_ACCOUNT")`. `ThreadsClient(token)` also accepts a token from your own secret manager.
 
-```bash
-uv run threads-analytics doctor
-```
+## Renew the token
 
-It reads the token from `THREADS_API_KEY`, or from another variable with `--variable NAME`. It checks the token, its end date and permissions, and says how to solve each problem. It never shows the token.
-
-A token works for 60 days. From 24 hours after it was created, you can renew it for another 60 days:
+A token works for 60 days. From 24 hours after it was created, `client.refresh_token()` returns one for another 60 days:
 
 ```python
-renewed = client.refresh_token()
-save_somewhere_safe(renewed.token.get_secret_value())  # your own function
-print(renewed.expires_at)
+with ThreadsClient.from_env() as client:
+    renewed = client.refresh_token()
+print(renewed.expires_at)  # the new token is in renewed.token.get_secret_value()
 ```
 
-The SDK doesn't store the new token, and the client keeps using the one it has. If your profile is private, you also have to approve the app again after 90 days.
+The SDK doesn't store the new token, so save it where your token comes from. The [setup guide](https://github.com/RamiKrispin/ThreadLens/blob/main/sdk/docs/setup.md#renew-the-token) has an example. Renewal has not been tested on a real account yet.
 
 ## What it reads
 
@@ -87,7 +107,20 @@ These functions send no requests. Rates are fractions, so 0.05 means 5%.
 
 ## Tables
 
-Every result with stats has `to_rows()`, a list of flat dictionaries. With `pip install "threads-analytics[pandas]"`, `to_dataframe(result)` gives a typed table. Both `to_rows` and `to_dataframe` also accept a list of results.
+Every result with stats has `to_rows()`, a list of flat dictionaries. With pandas installed, `to_dataframe(result)` gives a typed table. Both `to_rows` and `to_dataframe` also accept a list of results.
+
+## When something fails
+
+Every error is a `ThreadsError`, and none contains the token. The most useful ones:
+
+| Error | Meaning |
+|---|---|
+| `TokenError` | The token is not set or is malformed |
+| `AuthenticationError` | The token has expired or was revoked |
+| `PermissionDeniedError` | The token lacks a permission |
+| `RateLimitError` | Too many requests. `retry_after` may hold the seconds to wait |
+| `NetworkError`, `ServerError` | A temporary problem that remained after retrying |
+| `InvalidInputError` | An argument is wrong, and nothing was sent |
 
 ## Development
 
@@ -95,7 +128,12 @@ Run these from the `sdk` folder. The tests use a simulated API, so they need no 
 
 ```bash
 uv sync
-bash scripts/test_step_2.sh
+uv run pytest
+bash scripts/test_step_4.sh
 ```
 
-`scripts/test_step_3.sh` also compares the SDK with the notebooks on your real account. It needs `THREADS_API_KEY` and only reads.
+The last one also checks code style, types, and a clean installation. GitHub runs the same checks on macOS and Linux for every pull request that changes the SDK.
+
+`scripts/test_step_3.sh` compares the SDK with the notebooks on your real account. It needs `THREADS_API_KEY` and only reads.
+
+[Changes](https://github.com/RamiKrispin/ThreadLens/blob/main/sdk/CHANGELOG.md) · [MIT license](https://github.com/RamiKrispin/ThreadLens/blob/main/sdk/LICENSE)
