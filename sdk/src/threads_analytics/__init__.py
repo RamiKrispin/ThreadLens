@@ -2,6 +2,7 @@
 
 from .auth import EnvToken, StaticToken, TokenProvider
 from .client import ThreadsClient
+from .doctor import Check, CheckStatus, run_checks
 from .errors import (
     AuthenticationError,
     InvalidInputError,
@@ -68,6 +69,8 @@ from .models import (
     PostInsightsBatch,
     PostPage,
     PostThread,
+    RefreshedToken,
+    TokenInfo,
 )
 from .tables import to_dataframe, to_rows
 
@@ -77,6 +80,8 @@ __all__ = [
     "AccountInsights",
     "AccountRates",
     "AuthenticationError",
+    "Check",
+    "CheckStatus",
     "DailyCount",
     "DayOfViews",
     "Demographics",
@@ -111,6 +116,7 @@ __all__ = [
     "PostPage",
     "PostThread",
     "RateLimitError",
+    "RefreshedToken",
     "RequestBudgetError",
     "ResponseFormatError",
     "ServerError",
@@ -121,6 +127,7 @@ __all__ = [
     "ThreadsClient",
     "ThreadsError",
     "TokenError",
+    "TokenInfo",
     "TokenProvider",
     "TypicalComparison",
     "UnreliableMetricWarning",
@@ -136,6 +143,7 @@ __all__ = [
     "post_kpis",
     "post_milestones",
     "posts_per_week",
+    "run_checks",
     "thread_kpis",
     "to_dataframe",
     "to_rows",

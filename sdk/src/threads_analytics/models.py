@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from enum import StrEnum
 from typing import Annotated, Any, Self
 from zoneinfo import ZoneInfo
@@ -14,6 +14,7 @@ from pydantic import (
     BeforeValidator,
     ConfigDict,
     Field,
+    SecretStr,
     StrictBool,
     StrictStr,
     ValidationError,
@@ -49,6 +50,18 @@ def _to_utc(value: object) -> datetime:
 
 UtcDatetime = Annotated[AwareDatetime, BeforeValidator(_to_utc)]
 """A time in UTC. Text is accepted only with a UTC offset."""
+
+
+def _from_unix(value: object) -> object:
+    if type(value) is int and value >= 0:
+        return datetime.fromtimestamp(value, UTC) if value else None  # Meta uses 0 for "never"
+    if value is None or isinstance(value, datetime):
+        return value
+    raise ValueError("not a time in seconds")
+
+
+UnixTime = Annotated[AwareDatetime | None, BeforeValidator(_from_unix)]
+"""A time that Threads gives in seconds since 1970."""
 
 ThreadsId = Annotated[StrictStr, Field(pattern=r"^[0-9]+$")]
 """IDs are text, because they are too long for some number types."""
@@ -90,6 +103,43 @@ class Account(_Model):
     def to_rows(self) -> list[Row]:
         row = self.model_dump()
         return [{"account_id": row.pop("id"), **row}]
+
+
+class TokenInfo(_Model):
+    """What Threads says about the access token. It never holds the token itself."""
+
+    is_valid: StrictBool
+    type: StrictStr | None = None
+    """`USER` for the kind of token the SDK needs."""
+    application: StrictStr | None = None
+    """The name of the Meta app the token belongs to."""
+    user_id: ThreadsId | None = None
+    scopes: tuple[StrictStr, ...] = ()
+    """The permissions, such as `threads_basic`."""
+    issued_at: UnixTime = None
+    expires_at: UnixTime = None
+    """`None` when Threads gives no end date."""
+    data_access_expires_at: UnixTime = None
+    """When the permissions end. Refreshing extends them for public profiles only."""
+
+    @property
+    def is_short_lived(self) -> bool:
+        """A one-hour token. It can't be refreshed, only exchanged for a 60-day token."""
+        if self.issued_at is None or self.expires_at is None:
+            return False
+        return self.expires_at - self.issued_at <= timedelta(days=1)
+
+    @property
+    def refreshable_from(self) -> datetime | None:
+        """Threads refreshes a token once it is 24 hours old."""
+        return self.issued_at + timedelta(hours=24) if self.issued_at else None
+
+
+class RefreshedToken(_Model):
+    """A renewed token. Read it with `token.get_secret_value()`, only to store it safely."""
+
+    token: SecretStr
+    expires_at: UtcDatetime
 
 
 class Post(_Model):
@@ -275,12 +325,12 @@ class DailyCount(_Model):
     """One of Meta's days."""
 
     end_time: UtcDatetime
-    """Exactly as Meta gives it: midnight Pacific time."""
+    """Exactly as Meta gives it. Despite the name, the day starts then, at midnight Pacific."""
     views: MetricValue
 
     @property
     def pacific_date(self) -> date:
-        """The date of `end_time` in Pacific time."""
+        """The day these views belong to, in Pacific time."""
         return self.end_time.astimezone(PACIFIC).date()
 
 

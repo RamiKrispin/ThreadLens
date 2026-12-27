@@ -16,6 +16,8 @@ NOW = datetime(2026, 12, 25, 18, tzinfo=UTC)
 TOKEN = "THfake/made+up=token&1234567890"
 """Includes characters that change when they are put in a URL."""
 
+NEW_TOKEN = "THfake/refreshed+token=0987654321"
+
 Reply = httpx.Response | Exception
 
 
@@ -105,6 +107,17 @@ class FakeThreads:
         """Account metrics that replace the made-up ones, without their name."""
         self.followers: int | None = 500
         self.demographics = {name: dict(groups) for name, groups in DEMOGRAPHICS.items()}
+        self.token_info: dict[str, Any] | None = {
+            "type": "USER",
+            "application": "Example app",
+            "data_access_expires_at": int((NOW + timedelta(days=80)).timestamp()),
+            "expires_at": int((NOW + timedelta(days=50)).timestamp()),
+            "is_valid": True,
+            "issued_at": int((NOW - timedelta(days=10)).timestamp()),
+            "scopes": ["threads_basic", "threads_manage_insights", "threads_read_replies"],
+            "user_id": "100",
+        }
+        """None makes Threads refuse to describe the token."""
         self.requests: list[httpx.Request] = []
         self.queue: list[Reply] = []
         """Replies used before the normal ones, to simulate failures."""
@@ -140,6 +153,8 @@ class FakeThreads:
             return error(401, 190, "Invalid OAuth access token")
         routes: dict[str, Callable[[httpx.Request], httpx.Response]] = {
             "/v1.0/me": self._me,
+            "/v1.0/debug_token": self._debug_token,
+            "/refresh_access_token": self._refresh,
             "/v1.0/me/threads": self._list,
             "/v1.0/me/replies": self._list,
             "/v1.0/100/threads_insights": self._account_stats,
@@ -159,6 +174,17 @@ class FakeThreads:
                 "is_verified": False,
             },
         )
+
+    def _debug_token(self, request: httpx.Request) -> httpx.Response:
+        assert request.url.params["input_token"] == TOKEN
+        if self.token_info is None:
+            return error(400, 100, "The user is not a tester of the app")
+        return httpx.Response(200, json={"data": self.token_info})
+
+    def _refresh(self, request: httpx.Request) -> httpx.Response:
+        assert request.url.params["grant_type"] == "th_refresh_token"
+        body = {"access_token": NEW_TOKEN, "token_type": "bearer", "expires_in": 60 * 86400}
+        return httpx.Response(200, json=body)
 
     def _list(self, request: httpx.Request) -> httpx.Response:
         params = request.url.params

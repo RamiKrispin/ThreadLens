@@ -10,6 +10,9 @@ dependencies = [
     "tzdata>=2024.1; sys_platform == 'win32'",
 ]
 
+[project.scripts]
+threads-analytics = "threads_analytics.doctor:main"
+
 [project.optional-dependencies]
 pandas = ["pandas>=2.2"]
 
@@ -34,7 +37,7 @@ include = ["src", "README.md"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["tests"]
+pythonpath = ["tests", "scripts"]
 addopts = "--strict-markers"
 filterwarnings = [
     "error",
@@ -55,6 +58,6 @@ select = ["B", "E", "F", "I", "RUF", "S", "SIM", "UP"]
 [tool.mypy]
 strict = true
 python_version = "3.11"
-mypy_path = "tests"
+mypy_path = "tests:scripts"
 files = ["src", "tests", "scripts"]
 plugins = ["pydantic.mypy"]

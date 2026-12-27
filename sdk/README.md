@@ -26,6 +26,24 @@ for failure in batch.failures:
 print(compare_periods(this_month, last_month).change("views"))
 ```
 
+## Check your setup
+
+```bash
+uv run threads-analytics doctor
+```
+
+It reads the token from `THREADS_API_KEY`, or from another variable with `--variable NAME`. It checks the token, its end date and permissions, and says how to solve each problem. It never shows the token.
+
+A token works for 60 days. From 24 hours after it was created, you can renew it for another 60 days:
+
+```python
+renewed = client.refresh_token()
+save_somewhere_safe(renewed.token.get_secret_value())  # your own function
+print(renewed.expires_at)
+```
+
+The SDK doesn't store the new token, and the client keeps using the one it has. If your profile is private, you also have to approve the app again after 90 days.
+
 ## What it reads
 
 | Method | Returns |
@@ -38,6 +56,7 @@ print(compare_periods(this_month, last_month).change("views"))
 | `account_insights()` | Views by day, engagement totals and clicks per link for a period |
 | `follower_count()` | Followers now |
 | `follower_demographics()` | Followers by country, city, age or gender |
+| `token_info()` | The token's permissions and end date |
 
 Stats need the `threads_manage_insights` permission, and replies and threads may need `threads_read_replies`.
 
@@ -63,12 +82,12 @@ These functions send no requests. Rates are fractions, so 0.05 means 5%.
 - **Account views** are called profile views by Meta, but seem to include views of your posts.
 - **Missing is never zero.** Every stat has a `status`, and its value is `None` unless the status is `ok`.
 - **No history.** Threads gives current totals for posts and followers. The SDK stores nothing, so save the readings yourself to see growth.
-- **Days** start at midnight Pacific time. The day already under way when a period starts is left out, so no day is counted twice.
+- **Days** start at midnight Pacific time. Meta calls the time of a day `end_time`, but it is the start of that day. The day already under way when a period starts is left out, so no day is counted twice.
 - **Account stats** go back about two years. Threads refuses older periods, and the SDK never shortens yours.
 
 ## Tables
 
-Every result has `to_rows()`, a list of flat dictionaries. With `pip install "threads-analytics[pandas]"`, `to_dataframe(result)` gives a typed table. Both `to_rows` and `to_dataframe` also accept a list of results.
+Every result with stats has `to_rows()`, a list of flat dictionaries. With `pip install "threads-analytics[pandas]"`, `to_dataframe(result)` gives a typed table. Both `to_rows` and `to_dataframe` also accept a list of results.
 
 ## Development
 
@@ -78,3 +97,5 @@ Run these from the `sdk` folder. The tests use a simulated API, so they need no 
 uv sync
 bash scripts/test_step_2.sh
 ```
+
+`scripts/test_step_3.sh` also compares the SDK with the notebooks on your real account. It needs `THREADS_API_KEY` and only reads.
