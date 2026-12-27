@@ -35,9 +35,9 @@ def main(version: str, with_pandas: bool) -> None:
 
     # The simulated API and the guide's examples come from the repository, the SDK does not.
     sys.path.insert(0, str(Path(__file__).parents[1] / "tests"))
-    from guide import README, SETUP, recent_account, run_examples
+    from guide import README, REFERENCE, SETUP, recent_account, run_examples
 
-    for document in (SETUP, README):
+    for document in (SETUP, README, REFERENCE):
         print(f"\n  Examples in {document.name}:")
         with tempfile.TemporaryDirectory() as home:
             run_examples(document, Path(home))

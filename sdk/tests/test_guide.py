@@ -6,16 +6,25 @@ from pathlib import Path
 
 import pytest
 from fake_api import NEW_TOKEN, TOKEN
-from guide import README, SETUP, examples, run_examples
+from guide import README, REFERENCE, SETUP, examples, run_examples
 
 
 def test_readme(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    assert len(examples(README)) == 2
+    assert len(examples(README)) == 1
     run_examples(README, tmp_path)
     shown = capsys.readouterr().out
-    assert "18000000000000001 1000 10 0.01" in shown
+    assert "Views: " in shown
+    assert "Followers: " in shown
+    assert "None" not in shown
+    assert "18000000000000001 1000 0.01" in shown
     assert TOKEN not in shown
     assert NEW_TOKEN not in shown
+
+
+def test_reference(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert len(examples(REFERENCE)) == 1
+    run_examples(REFERENCE, tmp_path)
+    assert "Change in views:" in capsys.readouterr().out
 
 
 def test_setup_guide(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
